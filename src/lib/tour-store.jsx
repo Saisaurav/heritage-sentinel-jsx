@@ -49,7 +49,7 @@ const initialState = {
   tourId: DEFAULT_TOUR_ID,
   loading: true,
   error: null,
-  tour: { id: DEFAULT_TOUR_ID, name: "", waypoints: [], mapImage: null },
+  tour: { id: DEFAULT_TOUR_ID, name: "", waypoints: [], mapImage: null, mapMeta: null },
   artifacts: {},
 };
 
@@ -85,6 +85,7 @@ return {
     id: tour.tour_id ?? tour.id ?? DEFAULT_TOUR_ID,
     waypoints: wpList,
     mapImage: tour.map_image ?? null,
+    mapMeta: tour.mapMeta ?? null,
   },
   artifacts,
 };
@@ -93,8 +94,20 @@ return {
     case "LOAD_ERROR":
       return { ...state, loading: false, error: action.payload };
 
-    case "SET_MAP":
-      return { ...state, tour: { ...state.tour, mapImage: action.payload } };
+    case "SET_MAP": {
+      const payload = action.payload;
+      if (typeof payload === "string") {
+        return { ...state, tour: { ...state.tour, mapImage: payload, mapMeta: null } };
+      }
+      return {
+        ...state,
+        tour: {
+          ...state.tour,
+          mapImage: payload?.imageDataUrl ?? payload?.mapImage ?? payload?.map_url ?? null,
+          mapMeta: payload?.mapMeta ?? payload?.meta ?? null,
+        },
+      };
+    }
 
     case "ADD_WAYPOINT": {
       const { x, y } = action.payload;
@@ -196,16 +209,21 @@ export function TourProvider({ tourId = DEFAULT_TOUR_ID, children }) {
 
   const saveTour = useCallback(async () => {
     try {
-      const { waypoints } = state.tour;
-const payload = waypoints.map((w) => ({
-  id: w.id,
-  name: w.name,
-  x: w.x,
-  y: w.y,
-  links: w.links ?? [],
-  isArtifact: w.isArtifact,
-  artifactIds: w.artifactIds ?? [],
-}));
+      const { waypoints, mapMeta } = state.tour;
+      const payload = waypoints.map((w) => {
+        const world = pixelToMapFrame(w.x, w.y, mapMeta);
+        return {
+          id: w.id,
+          name: w.name,
+          x: w.x,
+          y: w.y,
+          mapX: world?.x ?? null,
+          mapY: world?.y ?? null,
+          links: w.links ?? [],
+          isArtifact: w.isArtifact,
+          artifactIds: w.artifactIds ?? [],
+        };
+      });
       await fetch(`${api.API_BASE}/api/tours/${tourIdRef.current}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -272,6 +290,19 @@ const payload = waypoints.map((w) => ({
   const setMap = useCallback((dataUrl) => {
     dispatch({ type: "SET_MAP", payload: dataUrl });
     // Not persisted to Flask yet — no endpoint for map image upload
+  }, []);
+
+  const loadNavigationMap = useCallback(async (robotId = "default") => {
+    try {
+      const res = await fetch(`${api.API_BASE}/api/navigation/map/${encodeURIComponent(robotId)}`, { cache: "no-store" });
+      if (!res.ok) return false;
+      const payload = await res.json();
+      dispatch({ type: "SET_MAP", payload });
+      return Boolean(payload?.imageDataUrl || payload?.mapImage || payload?.map_url);
+    } catch (e) {
+      console.warn("loadNavigationMap failed:", e);
+      return false;
+    }
   }, []);
 
   // --- Waypoints / graph (canvas edits — local only, no backend endpoint yet) ---
@@ -359,6 +390,7 @@ const payload = waypoints.map((w) => ({
     reload,
     saveTour,
     setMap,
+    loadNavigationMap,
     addWaypoint,
     updateWaypoint,
     deleteWaypoint,
@@ -381,6 +413,27 @@ export function useTourStore() {
 }
 
 // --- Pure utils (x/y + edges based — used by VirtualTourTab) ---
+
+// Coordinate conversion: canvas pixel space -> Nav2 `map` frame (meters).
+// mapMeta.origin = [origin_x, origin_y, yaw] is the world-frame pose of the
+// image's LOWER-LEFT pixel (ROS map_server convention, see app.py
+// _read_map_yaml_metadata). Canvas pixel (0,0) is top-left, y-down, so the
+// vertical axis flips against mapMeta.height. Yaw assumed 0 (slam_toolbox
+// map_saver default) — add rotation here if that's ever non-zero.
+export function pixelToMapFrame(px, py, mapMeta) {
+  if (!mapMeta || mapMeta.resolution == null || !mapMeta.origin || !mapMeta.height) return null;
+  const [originX, originY] = mapMeta.origin;
+  const res = mapMeta.resolution;
+  return { x: originX + px * res, y: originY + (mapMeta.height - py) * res };
+}
+
+export function mapFrameToPixel(x, y, mapMeta) {
+  if (!mapMeta || mapMeta.resolution == null || !mapMeta.origin || !mapMeta.height) return null;
+  const [originX, originY] = mapMeta.origin;
+  const res = mapMeta.resolution;
+  return { x: (x - originX) / res, y: mapMeta.height - (y - originY) / res };
+}
+
 export function edgeLength(tour) {
   const byId = new Map(tour.waypoints.map((w) => [w.id, w]));
   let total = 0;

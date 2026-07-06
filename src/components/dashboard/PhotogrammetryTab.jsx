@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
-  Info, Save, Play, RotateCcw, CheckCircle2, Loader2, Circle,
+  Info, Save, Play, RotateCcw, CheckCircle2, Loader2, Circle, Trash2,
 } from "lucide-react";
 import { useTourStore } from "@/lib/tour-store.jsx";
 
@@ -190,7 +190,25 @@ export function PhotogrammetryTab() {
       setSessionData(sess);
       setScanning(true);
       addLog(`Session started: ${sess.session_id}`);
-      addLog("Run simulate_artifact_scan.ps1 with this session ID to begin uploading images.");
+
+      // Hand the job to the robot: it will poll /api/robot/command and
+      // start the turntable capture within ~1s. Falls back gracefully
+      // (just logs) if the robot is offline — dashboard still works for
+      // status display, and simulate_artifact_scan.ps1 remains a manual
+      // fallback if no robot is connected.
+      try {
+        await apiPost("/api/robot/command", {
+          type: "START_PHOTOGRAMMETRY_SCAN",
+          session_id: sess.session_id,
+          tour_id: s.tour.id,
+          artifact_id: currentArtifactId,
+          waypoint_id: waypoint.id,
+          images_total: 144,
+        });
+        addLog("Robot notified — capture should begin shortly.");
+      } catch {
+        addLog("Robot unreachable — run simulate_artifact_scan.ps1 with this session ID instead.");
+      }
     } catch (err) {
       addLog(`Failed to start session: ${err.message}`);
     }
@@ -404,16 +422,27 @@ export function PhotogrammetryTab() {
             <div className="h-full bg-status-info transition-all" style={{ width: `${progress}%` }} />
           </div>
 
-          <div className="mt-4 max-h-48 overflow-y-auto rounded-md border border-border bg-background/60 p-2 font-mono text-[12px] leading-relaxed">
-            {logs.length === 0 ? (
-              <div className="text-muted-foreground">Logs will appear here when a scan is running...</div>
-            ) : logs.map((l, i) => (
-              <div key={i} className={
-                l.includes("[ERROR]")   ? "text-status-error" :
-                l.includes("[WARNING]") ? "text-status-warning" :
-                l.includes("[SUCCESS]") ? "text-status-success" : ""
-              }>{l}</div>
-            ))}
+          <div className="mt-4 rounded-md border border-border bg-background/60 p-2">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Scan log</span>
+              <button
+                onClick={() => setLogs([])}
+                className="flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold hover:bg-accent"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Clear
+              </button>
+            </div>
+            <div className="max-h-48 overflow-y-auto font-mono text-[12px] leading-relaxed">
+              {logs.length === 0 ? (
+                <div className="text-muted-foreground">Logs will appear here when a scan is running...</div>
+              ) : logs.map((l, i) => (
+                <div key={i} className={
+                  l.includes("[ERROR]")   ? "text-status-error" :
+                  l.includes("[WARNING]") ? "text-status-warning" :
+                  l.includes("[SUCCESS]") ? "text-status-success" : ""
+                }>{l}</div>
+              ))}
+            </div>
           </div>
         </section>
 

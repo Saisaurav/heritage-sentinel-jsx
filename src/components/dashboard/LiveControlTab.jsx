@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Play, Pause, Square, RotateCw, Wifi, WifiOff, BatteryMedium,
   Camera, CheckCircle2, Circle, AlertTriangle, Loader2, Upload, XCircle,
+  Trash2,
 } from "lucide-react";
 import { useTourStore } from "@/lib/tour-store.jsx";
+import { relayRobotCommand } from "@/lib/api.js";
 /* ----------------------------- Configuration ----------------------------- */
 
 const API_BASE =
@@ -74,7 +76,7 @@ function tickMock(s) {
     if (w.images_captured >= w.images_total) {
       w.images_uploaded = w.images_total;
       w.status = "processing";
-      push("info", `Completed uploads for ${w.id}. Sending to Hugin for stitching..."`);
+      push("info", `Completed uploads for ${w.id}. Sending to Hugin for stitching...`);
     }
   } else if (w.status === "processing") {
     w.status = "done";
@@ -278,12 +280,20 @@ useEffect(() => {
     try {
       localStorage.setItem(TOUR_KEY, tourIdInput);
       const { session_id } = await apiStart(tour.waypoints, tourIdInput);
+
+      await relayRobotCommand({
+        type: "START_PANORAMA_SCAN",
+        session_id,
+        tour_id: tourIdInput,
+        waypoint_ids: (tour.waypoints ?? []).map((w) => w.id),
+      });
       localStorage.setItem(SESSION_KEY, session_id);
       setUsingMock(false);
       mockRef.current = null;
       setStatus(null);
       setSessionId(session_id);
-    } catch {
+      setConnError(null);
+    } catch (e) {
       const id = `run_${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}`;
       const m = makeMockSession(id);
       mockRef.current = m;
@@ -291,12 +301,17 @@ useEffect(() => {
       setUsingMock(true);
       setStatus(m);
       setSessionId(id);
-      setConnError("Backend unreachable — running in offline demo mode.");
+      setConnError(`Backend unreachable — running in offline demo mode. ${e?.message ?? ""}`.trim());
     }
   }, [tour, tourIdInput]);
 
   const stopScan = useCallback(async () => {
     if (!sessionId) return;
+    try {
+      await relayRobotCommand({ type: "STOP" });
+    } catch {
+      // Best-effort relay; session cleanup should still proceed.
+    }
     try { await apiEnd(sessionId); } catch { /* ignore */ }
     localStorage.removeItem(SESSION_KEY);
     setSessionId(null);
@@ -513,9 +528,17 @@ const completed = !!status?.waypoints?.length &&
       <span className="text-xs uppercase tracking-wider text-muted-foreground">
       Live Status Feed
     </span>
-    <span className="text-xs text-muted-foreground">
-      {status?.events.length ?? 0} events
-    </span>
+    <div className="flex items-center gap-2">
+      <span className="text-xs text-muted-foreground">
+        {status?.events.length ?? 0} events
+      </span>
+      <button
+        onClick={() => setStatus((prev) => prev ? { ...prev, events: [] } : prev)}
+        className="flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold hover:bg-accent"
+      >
+        <Trash2 className="h-3.5 w-3.5" /> Clear
+      </button>
+    </div>
   </div>
 
   <div

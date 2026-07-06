@@ -47,6 +47,14 @@ export async function sessionEnd(sessionId) {
   });
 }
 
+/** Relay a robot command to the Flask command endpoint so the robot can pick it up. */
+export async function relayRobotCommand(command) {
+  return request("/api/robot/command", {
+    method: "POST",
+    body: JSON.stringify(command),
+  });
+}
+
 /** Poll for live session status. Returns the full session object. */
 export async function sessionStatus(sessionId) {
   return request(`/session/status/${encodeURIComponent(sessionId)}`);

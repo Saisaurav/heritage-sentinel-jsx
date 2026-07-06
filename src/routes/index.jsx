@@ -4,6 +4,7 @@ import { Camera, Activity, Map as MapIcon, Box } from "lucide-react";
 import { LiveControlTab } from "@/components/dashboard/LiveControlTab";
 import { VirtualTourTab } from "@/components/dashboard/VirtualTourTab";
 import { PhotogrammetryTab } from "@/components/dashboard/PhotogrammetryTab";
+import { ManualControlTab } from "@/components/dashboard/ManualControlTab";
 import { TourProvider } from "@/lib/tour-store.jsx";
 
 export const Route = createFileRoute("/")({
@@ -21,6 +22,7 @@ const TABS = [
   { key: "live", label: "Live Control", icon: <Activity className="h-4 w-4" /> },
   { key: "tour", label: "Virtual Tour", icon: <MapIcon className="h-4 w-4" /> },
   { key: "photogrammetry", label: "Photogrammetry", icon: <Box className="h-4 w-4" /> },
+  { key: "manual", label: "Manual Control", icon: <Camera className="h-4 w-4" /> },
 ];
 
 function Index() {
@@ -75,6 +77,7 @@ function Index() {
       {tab === "live" && <LiveControlTab tourId={tourId} onTourIdChange={handleTourIdChange} />}
       {tab === "tour" && <VirtualTourTab />}
       {tab === "photogrammetry" && <PhotogrammetryTab />}
+      {tab === "manual" && <ManualControlTab />}
     </TourProvider>
         </main>
       </div>

@@ -13,10 +13,10 @@ import { Star } from "lucide-react";
 
 
 
-const GRID = 40; // px in canvas space
-const snap = (v) => Math.round(v / GRID) * GRID;
-
-
+// Fallback grid spacing (px) when no map.yaml resolution is available yet.
+const DEFAULT_GRID_PX = 40;
+// Desired grid spacing in real-world meters once we know the map's resolution.
+const GRID_METERS = 1.0;
 
 export function TourMapCanvas(props) {
   const {
@@ -40,6 +40,17 @@ const connectableIds = useMemo(() => {
   const [panning, setPanning] = useState(null);
   const [dragging, setDragging] = useState(null);
   const dragMoved = useRef(false);
+  // Natural pixel size of the currently loaded map image (set via <img onLoad>).
+  // Used both to fit the map to the viewport and to clamp clicks/drags to it.
+  const [mapDims, setMapDims] = useState(null);
+
+  // Grid spacing in canvas pixels, aligned to real-world meters once we know
+  // the map's resolution (meters/px, from map.yaml). Falls back to a fixed
+  // pixel grid for maps with no resolution metadata (custom uploads/placeholder).
+  const gridPx = tour.mapMeta?.resolution
+    ? GRID_METERS / tour.mapMeta.resolution
+    : DEFAULT_GRID_PX;
+  const snap = useCallback((v) => Math.round(v / gridPx) * gridPx, [gridPx]);
 
   const wpById = new Map(tour.waypoints.map((w) => [w.id, w]));
 
@@ -78,7 +89,9 @@ const connectableIds = useMemo(() => {
     if (dragging) {
       const { x, y } = toLocal(e.clientX, e.clientY);
       dragMoved.current = true;
-      onMoveWaypoint(dragging, snap(x), snap(y));
+      const cx = mapDims ? Math.min(Math.max(x, 0), mapDims.width) : x;
+      const cy = mapDims ? Math.min(Math.max(y, 0), mapDims.height) : y;
+      onMoveWaypoint(dragging, snap(cx), snap(cy));
     }
   };
 
@@ -92,6 +105,7 @@ const connectableIds = useMemo(() => {
     if (panning || dragging) return;
     if (mode === "add") {
       const { x, y } = toLocal(e.clientX, e.clientY);
+      if (mapDims && (x < 0 || y < 0 || x > mapDims.width || y > mapDims.height)) return;
       onAddWaypoint(snap(x), snap(y));
     } else if (mode === "select") {
       onSelectWaypoint(null);
@@ -149,6 +163,29 @@ const connectableIds = useMemo(() => {
     };
   }, [onWheel]);
 
+  useEffect(() => {
+    if (!tour.mapImage) setMapDims(null);
+  }, [tour.mapImage]);
+
+  // Fit the current map image to the viewport (95% fill, centered).
+  const fitToView = useCallback(() => {
+    if (!mapDims || !containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const scale = Math.min(rect.width / mapDims.width, rect.height / mapDims.height) * 0.95;
+    setZoom(scale);
+    setPan({
+      x: (rect.width - mapDims.width * scale) / 2,
+      y: (rect.height - mapDims.height * scale) / 2,
+    });
+  }, [mapDims]);
+
+  // Auto-fit whenever a different map image finishes loading (SLAM map,
+  // custom upload, or placeholder).
+  useEffect(() => {
+    fitToView();
+  }, [fitToView]);
+
   const cursor = mode === "add" ? "crosshair" : panning ? "grabbing" : "default";
 
   return (
@@ -175,12 +212,13 @@ const connectableIds = useMemo(() => {
             src={tour.mapImage}
             alt="Map"
             draggable={false}
+            onLoad={(e) => setMapDims({ width: e.target.naturalWidth, height: e.target.naturalHeight })}
             style={{ display: "block", maxWidth: "none", pointerEvents: "none" }}
           />
         ) : (
           <div
             className="grid place-items-center text-muted-foreground text-sm"
-            style={{ width: 1200, height: 800, background: `repeating-linear-gradient(0deg, oklch(0.88 0.03 85) 0 1px, transparent 1px ${GRID}px), repeating-linear-gradient(90deg, oklch(0.88 0.03 85) 0 1px, transparent 1px ${GRID}px)`}}
+            style={{ width: 1200, height: 800, background: `repeating-linear-gradient(0deg, oklch(0.88 0.03 85) 0 1px, transparent 1px ${gridPx}px), repeating-linear-gradient(90deg, oklch(0.88 0.03 85) 0 1px, transparent 1px ${gridPx}px)`}}
           >
             Upload a map image to begin
           </div>
@@ -190,6 +228,26 @@ const connectableIds = useMemo(() => {
           width="100%" height="100%"
           style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}
         >
+          {mapDims && (
+            <g>
+              {Array.from({ length: Math.floor(mapDims.width / gridPx) + 1 }, (_, i) => i * gridPx).map((gx) => (
+                <line
+                  key={`gx-${gx}`}
+                  x1={gx} y1={0} x2={gx} y2={mapDims.height}
+                  stroke="oklch(0.55 0.05 60 / 0.25)"
+                  strokeWidth={1 / zoom}
+                />
+              ))}
+              {Array.from({ length: Math.floor(mapDims.height / gridPx) + 1 }, (_, i) => i * gridPx).map((gy) => (
+                <line
+                  key={`gy-${gy}`}
+                  x1={0} y1={gy} x2={mapDims.width} y2={gy}
+                  stroke="oklch(0.55 0.05 60 / 0.25)"
+                  strokeWidth={1 / zoom}
+                />
+              ))}
+            </g>
+          )}
           {tour.edges.map((e) => {
             const a = wpById.get(e.source);
             const b = wpById.get(e.target);
@@ -293,7 +351,7 @@ const connectableIds = useMemo(() => {
         >−</button>
         <button
           className="h-8 w-8 rounded text-[10px] font-semibold hover:bg-accent"
-          onClick={(e) => { e.stopPropagation(); setZoom(1); setPan({ x: 0, y: 0 }); }}
+          onClick={(e) => { e.stopPropagation(); fitToView(); }}
         >RST</button>
       </div>
       <div className="absolute bottom-3 left-3 rounded-md border border-border bg-card/95 px-2 py-1 text-[11px] text-muted-foreground shadow-md">

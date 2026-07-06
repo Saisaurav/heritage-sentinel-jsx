@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  MousePointer2, Plus, Link2, Scissors, Upload, Trash2, Star, StarOff, AlertTriangle, CheckCircle2, Save,
+  MousePointer2, Plus, Link2, Scissors, Upload, Trash2, Star, StarOff, AlertTriangle, CheckCircle2, Save, Radar,
 } from "lucide-react";
 import { TourMapCanvas } from "./TourMapCanvas";
 import { useTourStore, edgeLength, disconnectedWaypoints } from "@/lib/tour-store.jsx";
+import { relayRobotCommand } from "@/lib/api.js";
 
 
 
@@ -24,6 +25,9 @@ export function VirtualTourTab() {
   };
   const [selectedId, setSelectedId] = useState(null);
   const [connectFromId, setConnectFromId] = useState(null);
+  const [mapStatus, setMapStatus] = useState("idle");
+  const [robotId, setRobotId] = useState("sentinel_01");
+  const [saveMapStatus, setSaveMapStatus] = useState("idle"); // idle | sending | queued | error
   const fileRef = useRef(null);
 
   const selected = useMemo(
@@ -35,9 +39,30 @@ export function VirtualTourTab() {
   const length = useMemo(() => edgeLength(s.tour), [s.tour]);
   const artifactCount = s.tour.waypoints.filter((w) => w.isArtifact).length;
 
+  const loadStoredMap = async () => {
+    setMapStatus("loading");
+    const loaded = await s.loadNavigationMap(robotId);
+    setMapStatus(loaded ? "ready" : "empty");
+  };
+
+  const handleSaveMap = async () => {
+    setSaveMapStatus("sending");
+    try {
+      await relayRobotCommand({ type: "SAVE_AND_UPLOAD_MAP", robot_id: robotId });
+      setSaveMapStatus("queued");
+      setTimeout(() => setSaveMapStatus("idle"), 3000);
+    } catch (e) {
+      setSaveMapStatus("error");
+      setTimeout(() => setSaveMapStatus("idle"), 4000);
+    }
+  };
+
   const onUpload = (file) => {
     const reader = new FileReader();
-    reader.onload = () => s.setMap(reader.result );
+    reader.onload = () => {
+      s.setMap(reader.result);
+      setMapStatus("custom");
+    };
     reader.readAsDataURL(file);
   };
 
@@ -61,6 +86,7 @@ export function VirtualTourTab() {
   </g>
 </svg>`;
     s.setMap(`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`);
+    setMapStatus("placeholder");
   };
 
   return (
@@ -92,6 +118,40 @@ export function VirtualTourTab() {
           >
             Use placeholder
           </button>
+          <input
+            value={robotId}
+            onChange={(e) => setRobotId(e.target.value)}
+            placeholder="robot id"
+            className="w-28 rounded-md border border-input bg-background px-2 py-1 text-[11px]"
+          />
+          <button
+            onClick={loadStoredMap}
+            className="rounded-md border border-border bg-background px-3 py-1.5 text-[11px] font-semibold hover:bg-accent"
+          >
+            Load map
+          </button>
+          <button
+            onClick={handleSaveMap}
+            disabled={saveMapStatus === "saving"}
+            className={[
+              "flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50",
+              saveMapStatus === "done"
+                ? "border-status-success/40 bg-status-success/10 text-status-success"
+                : saveMapStatus === "error"
+                  ? "border-status-error/40 bg-status-error/10 text-status-error"
+                  : "border-border bg-background hover:bg-accent",
+            ].join(" ")}
+            title="Save the robot's current SLAM map and upload it to Flask"
+          >
+            <Radar className={`h-3.5 w-3.5 ${saveMapStatus === "saving" ? "animate-pulse" : ""}`} />
+            {saveMapStatus === "sending" ? "Sending command…"
+              : saveMapStatus === "queued" ? "Upload queued" 
+                : saveMapStatus === "error" ? "Save failed"
+                  : "Save & Upload Map"}
+          </button>
+          <span className="text-[11px] text-muted-foreground">
+            {mapStatus === "ready" ? "Stored map" : mapStatus === "loading" ? "Loading map…" : mapStatus === "empty" ? "No map yet" : "Waiting for robot map"}
+          </span>
           <div className="mx-2 h-6 w-px bg-border" />
           <button
             onClick={handleSave}
